@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Python Basics Tutor</title>
+<style>
+:root{--bg:#eef2f6;--card:#fff;--ink:#162433;--muted:#5a6b7d;--line:#d5dee7;--blue:#255a87;--on:#fff;--soft:#e7eff6;--mark:#ffd343}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1720;--card:#18222d;--ink:#e8eef4;--muted:#9fb0c0;--line:#2e3d4c;--blue:#8ec3ec;--on:#0f1720;--soft:#223244}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Segoe UI",system-ui,sans-serif}
+header{background:#1e4668;color:#fff;border-bottom:4px solid var(--mark);padding:1rem}
+header div,main{max-width:64rem;margin:0 auto}
+h1{margin:0;font-size:1.5rem}
+header p{margin:0;opacity:.85}
+main{display:grid;grid-template-columns:17rem 1fr;gap:1rem;padding:1rem;align-items:start}
+aside,section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:1rem;min-width:0}
+h2{font-size:1rem;margin:0 0 .5rem}
+aside label.field{display:block;font-size:.85rem;color:var(--muted);margin-bottom:.75rem}
+input,select,button{font:inherit;padding:.55rem .8rem;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+.field input,.field select{display:block;width:100%}
+button{cursor:pointer}
+button:hover{border-color:var(--blue)}
+button:disabled{opacity:.5;cursor:wait}
+:focus-visible{outline:3px solid var(--mark);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:.5rem}
+.primary{background:var(--blue);color:var(--on);border-color:var(--blue);font-weight:600}
+#reset{border:0;background:none;color:var(--muted);text-decoration:underline;padding:.5rem 0}
+#chat{height:55vh;overflow-y:auto;display:flex;flex-direction:column;gap:.75rem;margin:1rem 0;padding:.25rem}
+#chat div{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);border-radius:12px 12px 12px 2px;padding:.7rem .9rem;max-width:85%;align-self:flex-start}
+#chat .me{align-self:flex-end;background:var(--blue);color:var(--on);border-radius:12px 12px 2px 12px}
+#text{flex:1;min-width:10rem}
+#bars label{display:block;font-size:.85rem;margin-bottom:.5rem}
+#bars progress{display:block;width:100%;accent-color:var(--blue)}
+#bars:empty::after{content:"Answer a question to see your progress.";font-size:.85rem;color:var(--muted)}
+@media (max-width:700px){main{grid-template-columns:1fr}section{order:-1}}
+</style>
+</head>
+<body>
+<header><div><h1>Python Basics Tutor</h1><p>Learn, practise and test yourself with an AI tutor that adapts to you.</p></div></header>
+<main>
+<aside>
+  <label class="field">Your name<input id="name" maxlength="30"></label>
+  <label class="field">Difficulty<select id="level"><option>Beginner</option><option>Intermediate</option><option>Advanced</option></select></label>
+  <label class="field">Topic<select id="topic"></select></label>
+  <h2>Progress</h2>
+  <div id="bars"></div>
+  <div class="row"><button id="summary">My progress</button><button id="plan">AI study plan</button></div>
+  <button id="reset">Reset progress</button>
+</aside>
+<section>
+  <div class="row">
+    <button id="learn" class="primary">Learn</button>
+    <button id="practice" class="primary">Practice</button>
+    <button id="quiz" class="primary">Quiz (5 questions)</button>
+    <button id="revise">Revise mistakes</button>
+  </div>
+  <div id="chat" aria-live="polite"><div>Pick a level and topic, then choose Learn, Practice or Quiz. You can also type a doubt below.</div></div>
+  <div class="row">
+    <input id="text" placeholder="Type your answer or question" aria-label="Answer or question" maxlength="600">
+    <button id="hint">Hint</button>
+    <button id="send" class="primary">Send</button>
+  </div>
+</section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const topics = ["Variables and data types","Input and output","Operators","Conditions","Loops","Strings","Lists","Dictionaries","Functions","Error handling"];
+topics.forEach(t => $("topic").add(new Option(t)));
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem("pytutor")) || {}; } catch {}
+const stats = saved.stats || {};
+let mistakes = saved.mistakes || [], streak = 0, misses = 0;
+function save() {
+  try { localStorage.setItem("pytutor", JSON.stringify({stats, mistakes})); } catch {}
+  drawBars();
+}
+function drawBars() {
+  $("bars").replaceChildren(...Object.entries(stats).map(([t, s]) => {
+    const row = document.createElement("label"), bar = document.createElement("progress");
+    bar.max = s.tried; bar.value = s.right;
+    row.append(`${t}: ${s.right}/${s.tried}`, bar);
+    return row;
+  }));
+}
+function adapt(ok) {
+  streak = ok ? streak + 1 : 0;
+  misses = ok ? 0 : misses + 1;
+  const i = $("level").selectedIndex;
+  const step = streak >= 2 && i < 2 ? 1 : misses >= 2 && i > 0 ? -1 : 0;
+  if (!step) return;
+  $("level").selectedIndex = i + step;
+  streak = misses = 0;
+  say(`Difficulty changed to ${$("level").value} based on your recent answers.`);
+}
+let current = null, quiz = null, asked = [], busy = false;
+
+function say(text, me) {
+  const d = document.createElement("div");
+  d.textContent = text;
+  if (me) d.className = "me";
+  $("chat").append(d);
+  $("chat").scrollTop = $("chat").scrollHeight;
+}
+async function call(action, extra) {
+  const res = await fetch("/api/tutor", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({action, name:$("name").value || "Student", level:$("level").value, topic:$("topic").value, ...extra})});
+  const data = await res.json().catch(() => ({error:"Server not reachable. Deploy the app first."}));
+  if (!res.ok || data.error) throw new Error(data.error || "Request failed.");
+  return data;
+}
+async function run(fn) {
+  if (busy) return;
+  busy = true;
+  document.querySelectorAll("button").forEach(b => b.disabled = true);
+  try { await fn(); }
+  catch (e) { say("Something went wrong: " + e.message); }
+  busy = false;
+  document.querySelectorAll("button").forEach(b => b.disabled = false);
+}
+async function nextQuestion(mode, topic) {
+  const q = await call("question", {mode, topic, asked: asked.slice(-8)});
+  asked.push(q.question);
+  current = {mode, topic, question:q.question, attempt:1};
+  say((quiz ? `Question ${quiz.done + 1} of 5: ` : "Practice: ") + q.question);
+}
+$("learn").onclick = () => run(async () => {
+  current = quiz = null;
+  say((await call("learn")).text);
+});
+$("practice").onclick = () => run(async () => { quiz = null; await nextQuestion("practice", $("topic").value); });
+$("quiz").onclick = () => run(async () => {
+  quiz = {done:0, right:0, topic:$("topic").value};
+  await nextQuestion("quiz", quiz.topic);
+});
+$("send").onclick = () => run(async () => {
+  const text = $("text").value.trim();
+  if (!text) return say("Type an answer or question first.");
+  say(text, true);
+  if (!current) {
+    say((await call("ask", {text})).text);
+    $("text").value = "";
+    return;
+  }
+  const r = await call("evaluate", {...current, text});
+  $("text").value = "";
+  const ok = r.correct === true;
+  say((ok ? "Correct. " : "Not yet. ") + r.feedback);
+  if (current.attempt === 1) {
+    const s = stats[current.topic] ||= {tried:0, right:0};
+    s.tried++; if (ok) s.right++;
+    else mistakes = [...mistakes, {topic:current.topic, question:current.question}].slice(-5);
+    save();
+    adapt(ok);
+  }
+  if (quiz) {
+    quiz.done++; if (ok) quiz.right++;
+    if (quiz.done < 5) return nextQuestion("quiz", quiz.topic);
+    say(`Quiz finished. You scored ${quiz.right} out of 5.`);
+    quiz = current = null;
+    showSummary();
+  } else if (ok || current.attempt === 2) {
+    current = null;
+    say("Press Practice for another question.");
+  } else current.attempt = 2;
+});
+function showSummary() {
+  const rows = Object.entries(stats);
+  if (!rows.length) return say("No answers yet. Try Practice or Quiz first.");
+  let tried = 0, right = 0;
+  const strong = [], weak = [];
+  for (const [t, s] of rows) {
+    tried += s.tried; right += s.right;
+    (s.right / s.tried >= 0.7 ? strong : weak).push(t);
+  }
+  const next = weak[0] || topics.find(t => !stats[t]) || "a higher difficulty level";
+  say(`Today's performance\nQuestions attempted: ${tried}\nCorrect on first try: ${right}\nStrong areas: ${strong.join(", ") || "none yet"}\nNeeds practice: ${weak.join(", ") || "none"}\nRecommended next: ${next}`);
+}
+$("summary").onclick = showSummary;
+$("hint").onclick = () => run(async () => {
+  if (!current) return say("Start a Practice or Quiz question first.");
+  if (current.mode === "quiz") return say("Hints are turned off during a quiz.");
+  say((await call("hint", {question:current.question, topic:current.topic})).text);
+});
+$("revise").onclick = () => run(async () => {
+  const m = mistakes.shift();
+  if (!m) return say("No missed questions to revise yet.");
+  quiz = null;
+  asked.push(m.question);
+  try { await nextQuestion("practice", m.topic); }
+  catch (e) { mistakes.unshift(m); throw e; }
+  save();
+});
+$("plan").onclick = () => run(async () => {
+  if (!Object.keys(stats).length) return say("Answer some questions first.");
+  say((await call("plan", {stats, mistakes})).text);
+});
+$("reset").onclick = () => {
+  for (const t in stats) delete stats[t];
+  mistakes = []; streak = misses = 0; current = quiz = null;
+  save();
+  say("Progress cleared.");
+};
+drawBars();
+$("text").onkeydown = e => { if (e.key === "Enter") $("send").click(); };
+</script>
+</body>
+</html>
