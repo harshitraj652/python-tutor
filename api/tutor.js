@@ -1,3 +1,4 @@
+// Vercel serverless function. The API key stays here, never in the browser.
 const MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 
 const SYSTEM = `You are a friendly Python Basics tutor for beginner college students.
